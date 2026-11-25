@@ -7,7 +7,7 @@
 <title>Sanitätsdienstplan</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
-/* Layout: schmale Arbeitsspalte, drei Schritte als Reiter (Klassen, Termine, Dienstplan), Kalender als Hauptfläche */
+/* Layout: schmale Arbeitsspalte, drei Schritte als Reiter (Klassen, Termine, Dienstplan), Kalender als Hauptfläche; Klassen sind Mo–Fr verfügbar, es werden nur Sperrtermine eingetragen */
 :root{
   --bg:#F1F5F3; --surface:#FFFFFF; --ink:#15231F; --muted:#5A6B66; --line:#D3DDD9;
   --accent:#0A7B5F; --accent-ink:#FFFFFF; --accent-soft:#DDF1EA; --signal:#C8372D; --warn-bg:#FFF1D6; --warn-ink:#6B4300;
@@ -83,6 +83,10 @@ label.f{display:flex;flex-direction:column;gap:5px;font-size:.85rem;font-weight:
 details{min-width:0}
 .mini.blk button.part{box-shadow:inset 0 0 0 2px var(--signal)}
 .dl .it>div{min-width:0}
+.cell>*{flex:none}
+.chip.cc{line-height:1.25}
+.chip.cc b,.chip.cc i,.chip.cc .nm{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.cc .sn{display:none}
 .chips{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
 .chips .chip{white-space:normal;max-width:100%}
 .chip .x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:1rem;line-height:1;padding:0 0 0 6px}
@@ -101,7 +105,10 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .dl .m{grid-column:2;color:var(--muted);font-size:.85rem}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:.9rem;z-index:20;max-width:calc(100% - 32px)}
 details summary{cursor:pointer;font-weight:600;font-size:.9rem}
+@media (max-width:640px){.chip.cc .fn{display:none}.chip.cc .sn{display:inline}}
 @media (max-width:520px){
+  .chip.cc{font-size:.62rem;padding:2px}
+  .cal{gap:3px}
   .cell{min-height:64px;padding:3px}
   .chip{font-size:.65rem;padding:1px 3px}
   .dl .it{grid-template-columns:6rem 1fr}
@@ -224,10 +231,10 @@ const HUES=[160,215,28,280,340,85,190,8];
 
 function defMonth(){const n=new Date();return n.getFullYear()+'-'+pad(n.getMonth()+1)}
 function defaults(){const n=new Date();let mk=defMonth();if(n.getDate()>=15)mk=addMonth(mk,1);
-  return{classes:[],dates:{},plans:{},slots:1,blocked:{},dayFrom:'08:00',dayTo:'16:00',tab:'klassen',month:mk}}
+  return{classes:[],dates:{},plans:{},slots:1,blocked:{},off:{},offAll:[],dayFrom:'08:00',dayTo:'16:00',tab:'klassen',month:mk}}
 let S=defaults();
 try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&Array.isArray(o.classes))S=Object.assign(defaults(),o)}}catch(e){}
-S.slots=1;S.blocked=S.blocked||{};
+S.slots=1;S.blocked=S.blocked||{};S.off=S.off||{};S.offAll=S.offAll||[];
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}},200)}
 const ui={splitDays:{},openBlk:{},confirm:null,sel:null,msg:{},openImp:{},wipe:false,dl:null};
@@ -240,15 +247,16 @@ const hueOf=id=>HUES[Math.max(0,clsIdx(id))%HUES.length];
 const clsName=id=>{const c=S.classes.find(x=>x.id===id);return c?c.name:'?'};
 function allGroups(){const r=[];S.classes.forEach(c=>parseGroups(c.groups,c.id).forEach(g=>r.push(g)));return r}
 function groupMap(){const m={};allGroups().forEach(g=>m[g.key]=g);return m}
-const datesIn=(cid,mk)=>(S.dates[cid]||[]).filter(d=>mkOf(d)===mk);
-function availOn(iso){return S.classes.filter(c=>(S.dates[c.id]||[]).includes(iso)).map(c=>c.id)}
+const isAvail=(cid,iso)=>dowOf(iso)<5&&!(S.offAll||[]).includes(iso)&&!((S.off||{})[cid]||[]).includes(iso);
+const offIn=(cid,mk)=>((S.off||{})[cid]||[]).filter(d=>mkOf(d)===mk);
+function availOn(iso){return S.classes.filter(c=>isAvail(c.id,iso)).map(c=>c.id)}
 const isBlk=(key,iso)=>blocksOn((S.blocked||{})[key],iso).length>0;
 const wholeBlk=(key,iso)=>((S.blocked||{})[key]||[]).includes(iso);
 const fmtN=n=>String(Math.round(n*10)/10).replace('.',',');
 const shortT=t=>{const a=String(t).split(':');return (+a[0])+(a[1]==='00'?'':':'+a[1])};
 function blockedUi(c){
   const gs=parseGroups(c.groups,c.id);if(!gs.length)return '';
-  const mk=S.month,off=dowOf(mk+'-01'),okd=monthDays(mk).filter(d=>(S.dates[c.id]||[]).includes(d)),ok=new Set(okd);
+  const mk=S.month,off=dowOf(mk+'-01'),okd=monthDays(mk).filter(d=>isAvail(c.id,d)),ok=new Set(okd);
   return '<div style="display:flex;flex-direction:column;gap:8px"><h3>Wann eine Gruppe nicht kann</h3><p class="muted small">Tippe Tage an, an denen die Gruppe den ganzen Tag nicht kann (rot). Kann sie nur zu bestimmten Uhrzeiten nicht, trage darunter die Zeit ein. Ist an einem Tag keine Gruppe ganztägig frei, teilt die App den Dienst in zwei Schichten.</p>'+
   gs.map(g=>{
     const inM=((S.blocked||{})[g.key]||[]).filter(x=>mkOf(x)===mk),n=inM.length;
@@ -274,11 +282,19 @@ function chip(entry,gm,big){
   const ts=pe.part&&!big?'<i style="font-style:normal;opacity:.8">'+esc(shortT(pe.from)+'–'+shortT(pe.to))+'</i> ':'';
   return '<span class="chip'+(big?' big':'')+'" style="--h:'+hueOf(g.classId)+'">'+ts+'<b>'+esc(clsName(g.classId))+'</b> '+esc(g.name)+t+'</span>';
 }
+function shortName(n,all){const pt=n.trim().split(/\s+/),f=pt[0];
+  return pt.length>1&&all.filter(x=>x.trim().split(/\s+/)[0]===f).length>1?f+' '+pt[pt.length-1][0]+'.':f}
+function calChip(entry,gm){
+  const pe=entParse(entry),g=gm[pe.key];
+  if(!g)return '<span class="chip" style="--h:0">gelöscht</span>';
+  const names=g.members.length?g.members:[g.name];
+  return '<span class="chip cc" style="--h:'+hueOf(g.classId)+'">'+(pe.part?'<i style="font-style:normal;opacity:.8">'+esc(shortT(pe.from)+'–'+shortT(pe.to))+'</i>':'')+'<b>'+esc(clsName(g.classId))+'</b>'+names.map(n=>'<span class="nm"><span class="fn">'+esc(n)+'</span><span class="sn">'+esc(shortName(n,names))+'</span></span>').join('')+'</span>'
+}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>{t.hidden=true},2600)}
 
 /* ---------- Ansichten ---------- */
 function render(){
-  const tabs=[['klassen','1 · Klassen & Gruppen'],['termine','2 · Termine'],['plan','3 · Dienstplan']];
+  const tabs=[['klassen','1 · Klassen & Gruppen'],['termine','2 · Sperrtermine'],['plan','3 · Dienstplan']];
   $('#app').innerHTML=
    '<header class="top"><div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" fill="#fff"/></svg></div>'+
    '<div><h1>Sanitätsdienstplan</h1><p class="muted small">Schulsanitäter fair auf Tagesdienste verteilen</p></div></header>'+
@@ -318,11 +334,13 @@ function classCard(c){
    '<p class="muted small" id="meta-'+c.id+'">'+esc(classMeta(c))+'</p></section>';
 }
 
-function miniCal(c,mk){
-  const p=mk.split('-').map(Number);const off=dowOf(mk+'-01');const set=new Set(S.dates[c.id]||[]);
-  let h='<div class="mini">'+WD.map(w=>'<div class="wd">'+w+'</div>').join('');
+function miniOff(id,mk,all){
+  const off=dowOf(mk+'-01'),set=new Set(all?(S.offAll||[]):((S.off||{})[id]||[]));
+  let h='<div class="mini blk">'+WD.map(w=>'<div class="wd">'+w+'</div>').join('');
   for(let i=0;i<off;i++)h+='<button class="blank" tabindex="-1" aria-hidden="true"></button>';
-  monthDays(mk).forEach((iso,i)=>{h+='<button data-act="toggleDate" data-id="'+c.id+'" data-date="'+iso+'" aria-pressed="'+set.has(iso)+'" aria-label="'+esc(longDate(iso))+'">'+(i+1)+'</button>'});
+  monthDays(mk).forEach((iso,i)=>{
+    const we=dowOf(iso)>4,byAll=!all&&(S.offAll||[]).includes(iso);
+    h+='<button data-act="'+(all?'toggleAll':'toggleDate')+'"'+(all?'':' data-id="'+id+'"')+' data-date="'+iso+'" aria-pressed="'+(set.has(iso)||byAll)+'"'+(we||byAll?' disabled':'')+' aria-label="'+esc(longDate(iso))+'">'+(i+1)+'</button>'});
   return h+'</div>';
 }
 function monthBar(){
@@ -330,14 +348,16 @@ function monthBar(){
 }
 function viewTermine(){
   if(!S.classes.length)return '<section class="panel empty"><h2>Noch keine Klassen</h2><p class="muted">Lege zuerst im ersten Schritt Klassen und Gruppen an.</p><button class="btn primary" data-act="tab" data-v="klassen">Zu Klassen & Gruppen</button></section>';
-  let h='<section class="panel">'+monthBar()+'<p class="muted small">Markiere für jede Klasse die Tage, an denen sie Dienst übernehmen kann (zum Beispiel ihre Schultage). Termine lassen sich auch aus Text, CSV oder einer Kalenderdatei (.ics) einlesen. Tage, an denen eine einzelne Gruppe nicht kann, sperrst du weiter unten bei der Klasse.</p></section>';
+  let h='<section class="panel">'+monthBar()+'<p class="muted small">Alle Klassen können standardmäßig an jedem Werktag (Mo–Fr). Trage nur ein, wann eine Klasse nicht kann (rot). Sperrtermine lassen sich auch aus Text, CSV oder einer Kalenderdatei (.ics) einlesen. Kann nur eine einzelne Gruppe nicht, sperrst du das weiter unten bei der Klasse.</p></section>';
+  h+='<section class="panel"><h3>Kein Dienst für alle Klassen</h3><p class="muted small">Ferien, Feiertage, Studientage: Diese Tage fallen für alle Klassen aus.</p>'+miniOff(null,S.month,true)+'</section>';
   S.classes.forEach(c=>{
-    const n=datesIn(c.id,S.month).length;
-    h+='<section class="panel"><div class="row" style="justify-content:space-between"><h3><span class="chip big" style="--h:'+hueOf(c.id)+'">'+esc(c.name)+'</span></h3><span class="muted small">'+n+' Termine im '+MONTHS[+S.month.slice(5)-1]+'</span></div>'+
-     miniCal(c,S.month)+
-     '<div class="row"><button class="btn" data-act="fillWeek" data-id="'+c.id+'">Alle Werktage Mo–Fr</button><button class="btn" data-act="clearMonth" data-id="'+c.id+'">Monat leeren</button></div>'+
-     blockedUi(c)+'<details data-imp="'+c.id+'"'+(ui.openImp[c.id]?' open':'')+'><summary>Termine importieren</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">'+
-     '<textarea id="imp-'+c.id+'" style="min-height:90px" placeholder="03.12.2026&#10;4.12.&#10;2026-12-10" aria-label="Termine einfügen"></textarea>'+
+    const n=offIn(c.id,S.month).length;
+    h+='<section class="panel"><div class="row" style="justify-content:space-between"><h3><span class="chip big" style="--h:'+hueOf(c.id)+'">'+esc(c.name)+'</span></h3><span class="muted small">'+n+(n===1?' Sperrtermin':' Sperrtermine')+' im '+MONTHS[+S.month.slice(5)-1]+'</span></div>'+
+     '<p class="muted small" style="margin-top:-4px">Tage antippen, an denen die Klasse nicht kann.</p>'+
+     miniOff(c.id,S.month,false)+
+     '<div class="row"><button class="btn" data-act="clearMonth" data-id="'+c.id+'">Monat leeren</button></div>'+
+     blockedUi(c)+'<details data-imp="'+c.id+'"'+(ui.openImp[c.id]?' open':'')+'><summary>Sperrtermine importieren</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">'+
+     '<textarea id="imp-'+c.id+'" style="min-height:90px" placeholder="03.12.2026&#10;4.12.&#10;2026-12-10" aria-label="Sperrtermine einfügen"></textarea>'+
      '<div class="row"><button class="btn primary" data-act="importDates" data-id="'+c.id+'">Text übernehmen</button>'+
      '<label class="btn" style="cursor:pointer">Datei wählen<input type="file" accept=".txt,.csv,.ics,text/*" data-import="'+c.id+'" hidden></label></div>'+
      (ui.msg[c.id]?'<p class="small" style="color:var(--accent)">'+esc(ui.msg[c.id])+'</p>':'')+
@@ -357,7 +377,7 @@ function viewPlan(){
    '<button class="btn primary" data-act="generate"'+(availDays.length?'':' disabled')+'>'+(plan?'Neu verteilen':'Plan erstellen')+'</button>'+
    (plan?'<button class="btn" data-act="reshuffle">Andere Variante</button><button class="btn danger" data-act="deletePlan">Plan löschen</button>':'')+'</div>'+
    '<p class="muted small">Ist an einem Tag keine Gruppe ganztägig frei, wird die Dienstzeit um '+fmtMin(Math.round((toMin(S.dayFrom)+toMin(S.dayTo))/2))+' Uhr in zwei Schichten geteilt.</p>'+
-   (availDays.length?'':'<p class="note">Für diesen Monat sind noch keine Termine eingetragen. Das geht im zweiten Schritt.</p>')+
+   (availDays.length?'':'<p class="note">In diesem Monat gibt es keine Diensttage, weil alle Tage gesperrt sind.</p>')+
    (plan?'<p class="muted small">„Neu verteilen“ ersetzt auch Änderungen von Hand. Frühere Monate zählen mit, damit jede Gruppe gleich oft drankommt.</p>':'')+
    '</section>';
   // Kalender
@@ -368,7 +388,7 @@ function viewPlan(){
     const a=availOn(iso).length>0,keys=days[iso]||[];
     const noGroup=a&&!availOn(iso).some(cid=>gs.some(g=>g.classId===cid));
     cal+='<button class="cell'+(dowOf(iso)>4?' we':'')+(iso===todayIso?' today':'')+(ui.sel===iso?' sel':'')+(a&&!plan?' avail':'')+'" data-act="selDay" data-date="'+iso+'" aria-label="'+esc(longDate(iso))+'">'+
-      '<span class="n">'+(i+1)+'</span>'+keys.map(k=>chip(k,gm)).join('')+
+      '<span class="n">'+(i+1)+'</span>'+keys.map(k=>calChip(k,gm)).join('')+
       (plan&&a&&!keys.length?'<span class="gap">offen</span>':'')+(plan&&keys.length===1&&entParse(keys[0]).part?'<span class="gap">1 Schicht offen</span>':'')+(noGroup?'<span class="gap">keine Gruppe</span>':'')+'</button>';
   });
   cal+='</div>';
@@ -399,15 +419,15 @@ function dayEditor(iso,gs,gm,days){
   const avG=gs.filter(g=>av.includes(g.classId)),other=gs.filter(g=>!av.includes(g.classId));
   const opt=(g,sel)=>'<option value="'+esc(g.key)+'"'+(sel?' selected':'')+'>'+esc(clsName(g.classId)+' · '+g.name+(isBlk(g.key,iso)?' (kann nicht)':''))+'</option>';
   const selHtml=(label,attrs,k)=>'<label class="f">'+label+'<select data-act="setSlot" data-date="'+iso+'" '+attrs+'><option value="">– kein Dienst –</option>'+
-    '<optgroup label="Klasse hat an diesem Tag einen Termin">'+avG.map(g=>opt(g,k===g.key)).join('')+'</optgroup>'+
-    (other.length?'<optgroup label="Klasse hat keinen Termin">'+other.map(g=>opt(g,k===g.key)).join('')+'</optgroup>':'')+'</select></label>';
+    '<optgroup label="Klasse kann an diesem Tag">'+avG.map(g=>opt(g,k===g.key)).join('')+'</optgroup>'+
+    (other.length?'<optgroup label="Klasse kann an diesem Tag nicht">'+other.map(g=>opt(g,k===g.key)).join('')+'</optgroup>':'')+'</select></label>';
   let sels='';
   if(split){halves.forEach((h,i)=>{
     const e=cur.find(x=>{const p=entParse(x);return p.part&&toMin(p.from)<h[1]&&toMin(p.to)>h[0]});
     sels+=selHtml('Schicht '+(i+1)+' · '+fmtMin(h[0])+'–'+fmtMin(h[1])+' Uhr','data-half="'+i+'" data-from="'+fmtMin(h[0])+'" data-to="'+fmtMin(h[1])+'"',e?entParse(e).key:'')});
   }else sels=selHtml('Dienst (ganzer Tag)','data-i="0"',cur[0]?entParse(cur[0]).key:'');
   return '<section class="panel"><h2>'+esc(longDate(iso))+'</h2>'+
-    '<p class="muted small">'+(av.length?'Termin haben: '+esc(av.map(clsName).join(', ')):'Keine Klasse hat an diesem Tag einen Termin.')+'</p>'+sels+
+    '<p class="muted small">'+(av.length?'Können: '+esc(av.map(clsName).join(', ')):'An diesem Tag ist kein Dienst nötig (Wochenende oder alle Klassen gesperrt).')+'</p>'+sels+
     '<div class="row"><button class="btn" data-act="'+(split?'joinDay':'splitDay')+'" data-date="'+iso+'">'+(split?'Wieder ganzen Tag einteilen':'Dienst in zwei Schichten teilen')+'</button></div></section>';
 }
 function statsPanel(gs,gm,mk){
@@ -420,7 +440,7 @@ function statsPanel(gs,gm,mk){
 }
 
 /* ---------- Aktionen ---------- */
-function mutDates(cid,fn){const set=new Set(S.dates[cid]||[]);fn(set);S.dates[cid]=[...set].sort();save()}
+function mutDates(cid,fn){const set=new Set((S.off||{})[cid]||[]);fn(set);S.off[cid]=[...set].sort();save()}
 function exportRows(){
   const gm=groupMap(),days=(S.plans[S.month]||{}).days||{};
   return Object.keys(days).sort().flatMap(d=>days[d].map(e=>{const p=entParse(e);return{d,k:p.key,g:gm[p.key],t:p.part?p.from+'–'+p.to:''}}));
@@ -428,7 +448,7 @@ function exportRows(){
 const actions={
   tab(el){S.tab=el.dataset.v;save();render()},
   addClass(){const v=$('#newClass').value.trim();if(!v)return;S.classes.push({id:uid(),name:v,students:'',groups:''});save();render()},
-  delClass(el){const id=el.dataset.id;if(ui.confirm===id){S.classes=S.classes.filter(c=>c.id!==id);delete S.dates[id];ui.confirm=null;save()}else ui.confirm=id;render()},
+  delClass(el){const id=el.dataset.id;if(ui.confirm===id){S.classes=S.classes.filter(c=>c.id!==id);delete S.off[id];ui.confirm=null;save()}else ui.confirm=id;render()},
   autoGroup(el){
     const c=S.classes.find(x=>x.id===el.dataset.id);const size=Math.max(1,parseInt($('#size-'+c.id).value)||2);
     const st=c.students.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -446,7 +466,7 @@ const actions={
   splitDay(el){const d=el.dataset.date;ui.splitDays[d]=true;const pl=S.plans[mkOf(d)];if(pl)delete pl.days[d];save();render()},
   joinDay(el){const d=el.dataset.date;ui.splitDays[d]=false;const pl=S.plans[mkOf(d)];if(pl)delete pl.days[d];save();render()},
   toggleDate(el){mutDates(el.dataset.id,s=>{const d=el.dataset.date;s.has(d)?s.delete(d):s.add(d)});render()},
-  fillWeek(el){mutDates(el.dataset.id,s=>monthDays(S.month).forEach(d=>{if(dowOf(d)<5)s.add(d)}));render()},
+  toggleAll(el){const s=new Set(S.offAll||[]);const d=el.dataset.date;s.has(d)?s.delete(d):s.add(d);S.offAll=[...s].sort();save();render()},
   clearMonth(el){mutDates(el.dataset.id,s=>[...s].forEach(d=>{if(mkOf(d)===S.month)s.delete(d)}));render()},
   importDates(el){const id=el.dataset.id;importText(id,$('#imp-'+id).value)},
   prevMonth(){S.month=addMonth(S.month,-1);ui.sel=null;save();render()},
@@ -473,7 +493,8 @@ function runPlan(shuffle){
   const gs=allGroups();const mk=S.month;
   const old=S.plans[mk];const seed=(old?old.seed:0)+(shuffle?1:0);
   const history={};Object.keys(S.plans).forEach(m=>{if(m!==mk)Object.assign(history,S.plans[m].days)});
-  const days=generatePlan({mk,slots:S.slots,groups:gs,datesByClass:S.dates,blocked:S.blocked||{},dayFrom:S.dayFrom,dayTo:S.dayTo,history,seed});
+  const dbc={};S.classes.forEach(c=>{dbc[c.id]=monthDays(mk).filter(d=>isAvail(c.id,d))});
+  const days=generatePlan({mk,slots:S.slots,groups:gs,datesByClass:dbc,blocked:S.blocked||{},dayFrom:S.dayFrom,dayTo:S.dayTo,history,seed});
   S.plans[mk]={seed,days};ui.sel=null;save();render();
   const open=Object.keys(days).filter(d=>!days[d].length).length;
   const sp=Object.keys(days).filter(d=>days[d].some(e=>entParse(e).part)).length;
@@ -484,18 +505,19 @@ function importText(id,text){
   if(!found.length){ui.msg[id]='Keine Termine erkannt.';ui.openImp[id]=true;render();return}
   mutDates(id,s=>found.forEach(d=>s.add(d)));
   const inM=found.filter(d=>mkOf(d)===S.month).length;
-  ui.msg[id]=found.length+' Termine übernommen, davon '+inM+' im '+MONTHS[+S.month.slice(5)-1]+'.';ui.openImp[id]=true;render();
+  ui.msg[id]=found.length+' Sperrtermine übernommen, davon '+inM+' im '+MONTHS[+S.month.slice(5)-1]+'.';ui.openImp[id]=true;render();
 }
 function loadDemo(){
   const mk=S.month,wd=monthDays(mk).filter(d=>dowOf(d)<5);
   const mk3=(id,name,st,days)=>({id,name,students:st.join('\n'),groups:''});
-  const defs=[['7a (Beispiel)',['Anna Schmidt','Ben Kaya','Clara Weiß','David Roth','Emma Vogel','Finn Becker'],[0,1,2]],
-    ['8b (Beispiel)',['Greta Lang','Hamza Yildiz','Ida Keller','Jonas Frank','Kim Nguyen','Leon Maier'],[1,2,3]],
-    ['9c (Beispiel)',['Mia Hoffmann','Noah Peters','Olivia Stein','Paul Wagner','Quinn Sommer','Rana Aziz'],[2,3,4]]];
-  S.classes=[];S.dates={};S.plans={};
+  const defs=[['7a',['Anna Schmidt','Ben Kaya','Clara Weiß','David Roth','Emma Vogel','Finn Becker'],[2,9]],
+    ['8b',['Greta Lang','Hamza Yildiz','Ida Keller','Jonas Frank','Kim Nguyen','Leon Maier'],[4,11,12]],
+    ['9c',['Mia Hoffmann','Noah Peters','Olivia Stein','Paul Wagner','Quinn Sommer','Rana Aziz'],[6]]];
+  S.classes=[];S.off={};S.offAll=[];S.plans={};
   defs.forEach((d,i)=>{const id=uid();const names=d[1];
     S.classes.push({id,name:d[0],students:names.join('\n'),groups:[0,1,2].map(g=>'Gruppe '+(g+1)+': '+names[g*2]+', '+names[g*2+1]).join('\n')});
-    S.dates[id]=wd.filter(x=>d[2].includes(dowOf(x)))});
+    S.off[id]=d[2].map(i=>wd[i]).filter(Boolean)});
+  S.offAll=wd[16]?[wd[16]]:[];
   save();render();toast('Beispieldaten geladen. Zum Löschen: „Alles löschen“.');
 }
 

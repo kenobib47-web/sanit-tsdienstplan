@@ -4,7 +4,7 @@ Eine einzelne HTML-Seite, die Schulsanitäter fair auf Tagesdienste verteilt.
 
 ## Benutzung
 1. **Klassen & Gruppen:** Klassen anlegen, Schüler eintragen, Gruppen bilden.
-2. **Termine:** Pro Monat die Tage markieren, an denen jede Klasse Dienst machen kann. Einzelne Gruppen können ganze Tage oder Uhrzeiten sperren.
+2. **Sperrtermine:** Alle Klassen können standardmäßig Mo–Fr. Pro Monat nur die Tage eintragen, an denen eine Klasse nicht kann (oder alle Klassen nicht, zum Beispiel Ferien). Einzelne Gruppen können ganze Tage oder Uhrzeiten sperren.
 3. **Dienstplan:** Plan erstellen. Pro Tag ist eine Gruppe dran. Ist keine Gruppe ganztägig frei, wird der Tag in zwei Schichten geteilt (höchstens zwei Gruppen pro Tag).
 
 Alle Daten bleiben im Browser (localStorage). Mit "Sicherung speichern" lassen sie sich als Datei sichern.
