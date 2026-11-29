@@ -89,6 +89,12 @@ details{min-width:0}
 .chip.cc .sn{display:none}
 .chips{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
 .chips .chip{white-space:normal;max-width:100%}
+.srows{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.srow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+.srow .sd{font-weight:600;font-size:.88rem;flex:1 1 130px}
+.srow .stime{display:flex;align-items:center;gap:4px}
+.srow input[type=time]{width:100px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--surface)}
+.btn.sm{padding:4px 10px;font-size:.8rem}
 .chip .x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:1rem;line-height:1;padding:0 0 0 6px}
 /* tables and lists */
 .tw{overflow-x:auto}
@@ -231,10 +237,11 @@ const HUES=[160,215,28,280,340,85,190,8];
 
 function defMonth(){const n=new Date();return n.getFullYear()+'-'+pad(n.getMonth()+1)}
 function defaults(){const n=new Date();let mk=defMonth();if(n.getDate()>=15)mk=addMonth(mk,1);
-  return{classes:[],dates:{},plans:{},slots:1,blocked:{},off:{},offAll:[],offT:{},offAllT:[],dayFrom:'08:00',dayTo:'16:00',tab:'klassen',month:mk}}
+  return{classes:[],dates:{},plans:{},slots:1,blocked:{},off:{},offAll:[],dayFrom:'08:00',dayTo:'16:00',tab:'klassen',month:mk}}
 let S=defaults();
 try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&Array.isArray(o.classes))S=Object.assign(defaults(),o)}}catch(e){}
-S.slots=1;S.blocked=S.blocked||{};S.off=S.off||{};S.offAll=S.offAll||[];S.offT=S.offT||{};S.offAllT=S.offAllT||[];
+S.slots=1;S.blocked=S.blocked||{};S.off=S.off||{};S.offAll=S.offAll||[];if(S.offT){Object.keys(S.offT).forEach(k=>{S.off[k]=[...new Set((S.off[k]||[]).concat(S.offT[k]))].sort()});delete S.offT}
+if(S.offAllT){S.offAll=[...new Set(S.offAll.concat(S.offAllT))].sort();delete S.offAllT}
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}},200)}
 const ui={splitDays:{},openBlk:{},confirm:null,sel:null,msg:{},openImp:{},wipe:false,dl:null};
@@ -250,33 +257,48 @@ function groupMap(){const m={};allGroups().forEach(g=>m[g.key]=g);return m}
 const isAvail=(cid,iso)=>dowOf(iso)<5&&!(S.offAll||[]).includes(iso)&&!((S.off||{})[cid]||[]).includes(iso);
 const offIn=(cid,mk)=>((S.off||{})[cid]||[]).filter(d=>mkOf(d)===mk);
 function availOn(iso){return S.classes.filter(c=>isAvail(c.id,iso)).map(c=>c.id)}
-const isBlk=(key,iso)=>blocksOn(((S.blocked||{})[key]||[]).concat((S.offT||{})[key.split('|')[0]]||[],S.offAllT||[]),iso).length>0;
+const isBlk=(key,iso)=>blocksOn(((S.blocked||{})[key]||[]).concat((S.off||{})[key.split('|')[0]]||[],S.offAll||[]),iso).length>0;
 const wholeBlk=(key,iso)=>((S.blocked||{})[key]||[]).includes(iso);
 const fmtN=n=>String(Math.round(n*10)/10).replace('.',',');
 const shortT=t=>{const a=String(t).split(':');return (+a[0])+(a[1]==='00'?'':':'+a[1])};
-function tbGet(store,key){return store==='all'?(S.offAllT||[]):store==='class'?((S.offT||{})[key]||[]):((S.blocked||{})[key]||[])}
+function tbGet(store,key){return store==='all'?(S.offAll||[]):store==='class'?((S.off||{})[key]||[]):((S.blocked||{})[key]||[])}
 function tbSet(store,key,arr){arr=[...new Set(arr)].sort();
-  if(store==='all')S.offAllT=arr;else if(store==='class'){S.offT=S.offT||{};S.offT[key]=arr}else{S.blocked=S.blocked||{};S.blocked[key]=arr}save()}
-/* Formular "zu dieser Uhrzeit nicht": store = 'all' | 'class' | 'group' */
-function tbUi(store,key,days,list){
-  const chips=list.filter(x=>x.length>10).map(x=>'<span class="chip big" style="--h:8">'+esc(longDate(x.slice(0,10)))+' · '+esc(x.slice(11).replace('-','–'))+'<button class="x" data-act="delTimed" data-store="'+store+'" data-key="'+esc(key)+'" data-val="'+esc(x)+'" aria-label="Sperre entfernen">×</button></span>').join(' ');
+  if(store==='all')S.offAll=arr;else if(store==='class'){S.off=S.off||{};S.off[key]=arr}else{S.blocked=S.blocked||{};S.blocked[key]=arr}save()}
+/* Eintrag: 'JJJJ-MM-TT' = ganztägig, 'JJJJ-MM-TT@HH:MM-HH:MM' = nur zu dieser Uhrzeit. store: 'all' | 'class' | 'group' */
+function miniStore(store,key,mk){
+  const list=tbGet(store,key),off=dowOf(mk+'-01');
+  let h='<div class="mini blk">'+WD.map(w=>'<div class="wd">'+w+'</div>').join('');
+  for(let i=0;i<off;i++)h+='<button class="blank" tabindex="-1" aria-hidden="true"></button>';
+  monthDays(mk).forEach((iso,i)=>{
+    const we=dowOf(iso)>4,byAll=store==='class'&&(S.offAll||[]).includes(iso);
+    const whole=list.includes(iso)||byAll,part=!whole&&list.some(x=>x.length>10&&x.slice(0,10)===iso);
+    h+='<button'+(part?' class="part"':'')+' data-act="toggleDay" data-store="'+store+'" data-key="'+esc(key)+'" data-date="'+iso+'" aria-pressed="'+whole+'"'+(we||byAll?' disabled':'')+' aria-label="'+esc(longDate(iso))+'">'+(i+1)+'</button>'});
+  return h+'</div>';
+}
+/* Liste der Sperrtermine eines Monats mit Uhrzeit je Termin, dazu ein Formular für weitere Zeiten */
+function rowsUi(store,key){
+  const mk=S.month,list=tbGet(store,key).filter(x=>mkOf(x)===mk);
+  const rows=list.map(x=>{
+    const d=x.slice(0,10),tm=x.length>10?x.slice(11).split('-'):null;
+    const at='data-store="'+store+'" data-key="'+esc(key)+'" data-val="'+esc(x)+'"';
+    return '<div class="srow"><span class="sd">'+esc(longDate(d))+'</span>'+
+      (tm?'<span class="stime"><input type="time" class="r-from" value="'+esc(tm[0])+'" data-act="editTime" '+at+' aria-label="von"><span>–</span><input type="time" class="r-to" value="'+esc(tm[1])+'" data-act="editTime" '+at+' aria-label="bis"></span><button class="btn sm" data-act="makeWhole" '+at+'>ganztägig</button>'
+          :'<span class="muted small">ganztägig</span><button class="btn sm" data-act="setTime" '+at+'>Uhrzeit festlegen</button>')+
+      '<button class="btn sm danger" data-act="delTimed" '+at+' aria-label="Sperrtermin entfernen">×</button></div>'}).join('');
+  const days=monthDays(mk).filter(d=>dowOf(d)<5&&!(S.offAll||[]).includes(d));
   const form=days.length?'<div class="row tb" style="margin-top:10px"><select class="tb-date" style="width:auto;flex:1;min-width:130px" aria-label="Tag">'+days.map(d=>'<option value="'+d+'">'+esc(longDate(d))+'</option>').join('')+'</select>'+
     '<input type="time" class="tb-from" value="10:00" style="width:104px" aria-label="von"><span>–</span><input type="time" class="tb-to" value="12:00" style="width:104px" aria-label="bis">'+
-    '<button class="btn" data-act="addTimed" data-store="'+store+'" data-key="'+esc(key)+'">Zeit sperren</button></div>':'';
-  return (chips?'<div class="row" style="margin-top:8px">'+chips+'</div>':'')+form;
+    '<button class="btn" data-act="addTimed" data-store="'+store+'" data-key="'+esc(key)+'">Uhrzeit hinzufügen</button></div>':'';
+  return (rows?'<div class="srows">'+rows+'</div>':(store==='group'?'':'<p class="muted small">Noch keine Sperrtermine in diesem Monat.</p>'))+form;
 }
 function blockedUi(c){
   const gs=parseGroups(c.groups,c.id);if(!gs.length)return '';
   const mk=S.month,off=dowOf(mk+'-01'),okd=monthDays(mk).filter(d=>isAvail(c.id,d)),ok=new Set(okd);
-  return '<div style="display:flex;flex-direction:column;gap:8px"><h3>Wann eine Gruppe nicht kann</h3><p class="muted small">Tippe Tage an, an denen die Gruppe den ganzen Tag nicht kann (rot). Kann sie nur zu bestimmten Uhrzeiten nicht, trage darunter die Zeit ein. Ist an einem Tag keine Gruppe ganztägig frei, teilt die App den Dienst in zwei Schichten.</p>'+
+  return '<div style="display:flex;flex-direction:column;gap:8px"><h3>Wann eine Gruppe nicht kann</h3><p class="muted small">Tippe Tage an, an denen die Gruppe nicht kann (rot). Darunter legst du für jeden Tag eine Uhrzeit fest, sonst gilt er ganztägig. Das geht für jeden Werktag, auch wenn die Klasse sonst kann. Ist an einem Tag keine Gruppe ganztägig frei, teilt die App den Dienst in zwei Schichten.</p>'+
   gs.map(g=>{
     const inM=((S.blocked||{})[g.key]||[]).filter(x=>mkOf(x)===mk),n=inM.length;
-    let m='<div class="mini blk" style="margin-top:10px">'+WD.map(w=>'<div class="wd">'+w+'</div>').join('');
-    for(let i=0;i<off;i++)m+='<button class="blank" tabindex="-1" aria-hidden="true"></button>';
-    monthDays(mk).forEach((iso,i)=>{const w=wholeBlk(g.key,iso),part=!w&&isBlk(g.key,iso);
-      m+='<button'+(part?' class="part"':'')+' data-act="toggleBlock" data-key="'+esc(g.key)+'" data-date="'+iso+'" aria-pressed="'+w+'"'+(ok.has(iso)?'':' disabled')+' aria-label="'+esc(longDate(iso))+'">'+(i+1)+'</button>'});
-    m+='</div>';
-    const tb=tbUi('group',g.key,okd,inM);
+    const m='<div style="margin-top:10px">'+miniStore('group',g.key,mk)+'</div>';
+    const tb=rowsUi('group',g.key);
     return '<details data-blk="'+esc(g.key)+'"'+(ui.openBlk[g.key]?' open':'')+'><summary>'+esc(g.name)+' <span class="muted" style="font-weight:400">'+(n?'· '+n+(n===1?' Sperre':' Sperren'):'· kann immer')+'</span></summary>'+m+
       tb+'</details>';
   }).join('')+'</div>';
@@ -342,29 +364,18 @@ function classCard(c){
    '<p class="muted small" id="meta-'+c.id+'">'+esc(classMeta(c))+'</p></section>';
 }
 
-function miniOff(id,mk,all){
-  const off=dowOf(mk+'-01'),set=new Set(all?(S.offAll||[]):((S.off||{})[id]||[]));
-  let h='<div class="mini blk">'+WD.map(w=>'<div class="wd">'+w+'</div>').join('');
-  for(let i=0;i<off;i++)h+='<button class="blank" tabindex="-1" aria-hidden="true"></button>';
-  monthDays(mk).forEach((iso,i)=>{
-    const we=dowOf(iso)>4,byAll=!all&&(S.offAll||[]).includes(iso);
-    const tl=all?(S.offAllT||[]):((S.offT||{})[id]||[]).concat(S.offAllT||[]),part=tl.some(x=>x.length>10&&x.slice(0,10)===iso);
-    h+='<button'+(part?' class="part"':'')+' data-act="'+(all?'toggleAll':'toggleDate')+'"'+(all?'':' data-id="'+id+'"')+' data-date="'+iso+'" aria-pressed="'+(set.has(iso)||byAll)+'"'+(we||byAll?' disabled':'')+' aria-label="'+esc(longDate(iso))+'">'+(i+1)+'</button>'});
-  return h+'</div>';
-}
 function monthBar(){
   return '<div class="monthbar"><button class="btn" data-act="prevMonth" aria-label="Vorheriger Monat">‹</button><h2>'+mkLabel(S.month)+'</h2><button class="btn" data-act="nextMonth" aria-label="Nächster Monat">›</button></div>';
 }
 function viewTermine(){
   if(!S.classes.length)return '<section class="panel empty"><h2>Noch keine Klassen</h2><p class="muted">Lege zuerst im ersten Schritt Klassen und Gruppen an.</p><button class="btn primary" data-act="tab" data-v="klassen">Zu Klassen & Gruppen</button></section>';
-  let h='<section class="panel">'+monthBar()+'<p class="muted small">Alle Klassen können standardmäßig an jedem Werktag (Mo–Fr). Trage nur ein, wann eine Klasse nicht kann (rot). Sperrtermine lassen sich auch aus Text, CSV oder einer Kalenderdatei (.ics) einlesen. Kann eine Klasse oder Gruppe nur zu bestimmten Uhrzeiten nicht, trägst du den Tag und die Uhrzeit ein. Das geht für alle Klassen, für eine Klasse und für einzelne Gruppen (weiter unten bei der Klasse).</p></section>';
-  h+='<section class="panel"><h3>Kein Dienst für alle Klassen</h3><p class="muted small">Ferien, Feiertage, Studientage: Diese Tage fallen für alle Klassen aus.</p>'+miniOff(null,S.month,true)+'<p class="muted small">Fällt nur ein Teil des Tages aus, wähle den Tag und die Uhrzeit.</p>'+tbUi('all','',monthDays(S.month).filter(d=>dowOf(d)<5&&!(S.offAll||[]).includes(d)),(S.offAllT||[]).filter(x=>mkOf(x)===S.month))+'</section>';
+  let h='<section class="panel">'+monthBar()+'<p class="muted small">Alle Klassen können standardmäßig an jedem Werktag (Mo–Fr). Trage nur ein, wann eine Klasse nicht kann (rot). Sperrtermine lassen sich auch aus Text, CSV oder einer Kalenderdatei (.ics) einlesen. Zu jedem Sperrtermin kannst du eine Uhrzeit festlegen. Das geht für alle Klassen, für jede Klasse und für einzelne Gruppen (weiter unten bei der Klasse).</p></section>';
+  h+='<section class="panel"><h3>Kein Dienst für alle Klassen</h3><p class="muted small">Ferien, Feiertage, Studientage: Diese Tage fallen für alle Klassen aus.</p>'+miniStore('all','',S.month)+rowsUi('all','')+'</section>';
   S.classes.forEach(c=>{
     const n=offIn(c.id,S.month).length;
     h+='<section class="panel"><div class="row" style="justify-content:space-between"><h3><span class="chip big" style="--h:'+hueOf(c.id)+'">'+esc(c.name)+'</span></h3><span class="muted small">'+n+(n===1?' Sperrtermin':' Sperrtermine')+' im '+MONTHS[+S.month.slice(5)-1]+'</span></div>'+
-     '<p class="muted small" style="margin-top:-4px">Tage antippen, an denen die Klasse nicht kann.</p>'+
-     miniOff(c.id,S.month,false)+
-     '<p class="muted small">Kann die Klasse nur zu bestimmten Uhrzeiten nicht, wähle den Tag und die Uhrzeit.</p>'+tbUi('class',c.id,monthDays(S.month).filter(d=>isAvail(c.id,d)),((S.offT||{})[c.id]||[]).filter(x=>mkOf(x)===S.month))+
+     '<p class="muted small" style="margin-top:-4px">Tage antippen, an denen die Klasse nicht kann. In der Liste darunter legst du für jeden Sperrtermin eine Uhrzeit fest, sonst gilt er ganztägig.</p>'+
+     miniStore('class',c.id,S.month)+rowsUi('class',c.id)+
      '<div class="row"><button class="btn" data-act="clearMonth" data-id="'+c.id+'">Monat leeren</button></div>'+
      blockedUi(c)+'<details data-imp="'+c.id+'"'+(ui.openImp[c.id]?' open':'')+'><summary>Sperrtermine importieren</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">'+
      '<textarea id="imp-'+c.id+'" style="min-height:90px" placeholder="03.12.2026&#10;4.12.&#10;2026-12-10" aria-label="Sperrtermine einfügen"></textarea>'+
@@ -458,7 +469,7 @@ function exportRows(){
 const actions={
   tab(el){S.tab=el.dataset.v;save();render()},
   addClass(){const v=$('#newClass').value.trim();if(!v)return;S.classes.push({id:uid(),name:v,students:'',groups:''});save();render()},
-  delClass(el){const id=el.dataset.id;if(ui.confirm===id){S.classes=S.classes.filter(c=>c.id!==id);delete S.off[id];delete S.offT[id];ui.confirm=null;save()}else ui.confirm=id;render()},
+  delClass(el){const id=el.dataset.id;if(ui.confirm===id){S.classes=S.classes.filter(c=>c.id!==id);delete S.off[id];ui.confirm=null;save()}else ui.confirm=id;render()},
   autoGroup(el){
     const c=S.classes.find(x=>x.id===el.dataset.id);const size=Math.max(1,parseInt($('#size-'+c.id).value)||2);
     const st=c.students.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -468,15 +479,17 @@ const actions={
     st.forEach((s,i)=>gr[i%n].push(s));
     c.groups=gr.map((m,i)=>'Gruppe '+(i+1)+': '+m.join(', ')).join('\n');save();render();
   },
-  toggleBlock(el){S.blocked=S.blocked||{};const k=el.dataset.key,s=new Set(S.blocked[k]||[]);const d=el.dataset.date;s.has(d)?s.delete(d):s.add(d);S.blocked[k]=[...s].sort();save();render()},
+  toggleDay(el){const st=el.dataset.store,k=el.dataset.key,d=el.dataset.date;let l=tbGet(st,k);
+    if(l.includes(d))l=l.filter(x=>x!==d);else l=l.filter(x=>x.slice(0,10)!==d).concat([d]);
+    tbSet(st,k,l);if(st==='group')ui.openBlk[k]=true;render()},
+  setTime(el){const st=el.dataset.store,k=el.dataset.key,v=el.dataset.val;tbSet(st,k,tbGet(st,k).filter(x=>x!==v).concat([v.slice(0,10)+'@10:00-12:00']));if(st==='group')ui.openBlk[k]=true;render()},
+  makeWhole(el){const st=el.dataset.store,k=el.dataset.key,v=el.dataset.val;tbSet(st,k,tbGet(st,k).filter(x=>x!==v).concat([v.slice(0,10)]));if(st==='group')ui.openBlk[k]=true;render()},
   addTimed(el){const box=el.closest('.tb');const d=$('.tb-date',box).value,a=$('.tb-from',box).value,b=$('.tb-to',box).value;
     if(!d||!(toMin(a)<toMin(b))){toast('Bitte eine gültige Zeit eintragen: von vor bis.');return}
     const st=el.dataset.store||'group',k=el.dataset.key;tbSet(st,k,tbGet(st,k).concat([d+'@'+a+'-'+b]));if(st==='group')ui.openBlk[k]=true;render()},
   delTimed(el){const st=el.dataset.store||'group',k=el.dataset.key;tbSet(st,k,tbGet(st,k).filter(x=>x!==el.dataset.val));if(st==='group')ui.openBlk[k]=true;render()},
   splitDay(el){const d=el.dataset.date;ui.splitDays[d]=true;const pl=S.plans[mkOf(d)];if(pl)delete pl.days[d];save();render()},
   joinDay(el){const d=el.dataset.date;ui.splitDays[d]=false;const pl=S.plans[mkOf(d)];if(pl)delete pl.days[d];save();render()},
-  toggleDate(el){mutDates(el.dataset.id,s=>{const d=el.dataset.date;s.has(d)?s.delete(d):s.add(d)});render()},
-  toggleAll(el){const s=new Set(S.offAll||[]);const d=el.dataset.date;s.has(d)?s.delete(d):s.add(d);S.offAll=[...s].sort();save();render()},
   clearMonth(el){mutDates(el.dataset.id,s=>[...s].forEach(d=>{if(mkOf(d)===S.month)s.delete(d)}));render()},
   importDates(el){const id=el.dataset.id;importText(id,$('#imp-'+id).value)},
   prevMonth(){S.month=addMonth(S.month,-1);ui.sel=null;save();render()},
@@ -504,7 +517,7 @@ function runPlan(shuffle){
   const old=S.plans[mk];const seed=(old?old.seed:0)+(shuffle?1:0);
   const history={};Object.keys(S.plans).forEach(m=>{if(m!==mk)Object.assign(history,S.plans[m].days)});
   const dbc={};S.classes.forEach(c=>{dbc[c.id]=monthDays(mk).filter(d=>isAvail(c.id,d))});
-  const blk={};gs.forEach(g=>{blk[g.key]=((S.blocked||{})[g.key]||[]).concat((S.offT||{})[g.classId]||[],S.offAllT||[])});
+  const blk={};gs.forEach(g=>{blk[g.key]=((S.blocked||{})[g.key]||[]).concat((S.off||{})[g.classId]||[],S.offAll||[])});
   const days=generatePlan({mk,slots:S.slots,groups:gs,datesByClass:dbc,blocked:blk,dayFrom:S.dayFrom,dayTo:S.dayTo,history,seed});
   S.plans[mk]={seed,days};ui.sel=null;save();render();
   const open=Object.keys(days).filter(d=>!days[d].length).length;
@@ -549,6 +562,10 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.id==='dayFrom'||el.id==='dayTo'){const v=el.value,f=el.id==='dayFrom'?v:S.dayFrom,t=el.id==='dayTo'?v:S.dayTo;
     if(toMin(f)<toMin(t)){S.dayFrom=f;S.dayTo=t;save()}else toast('Das Ende muss nach dem Beginn liegen.');render();return}
+  if(el.dataset.act==='editTime'){
+    const row=el.closest('.srow'),a=$('.r-from',row).value,b=$('.r-to',row).value,st=el.dataset.store,k=el.dataset.key,v=el.dataset.val;
+    if(!(toMin(a)<toMin(b))){toast('Das Ende muss nach dem Beginn liegen.');render();return}
+    tbSet(st,k,tbGet(st,k).filter(x=>x!==v).concat([v.slice(0,10)+'@'+a+'-'+b]));if(st==='group')ui.openBlk[k]=true;render();return}
   if(el.dataset.act==='setSlot'){
     const d=el.dataset.date,m=mkOf(d);
     const pl=S.plans[m]||(S.plans[m]={seed:0,days:{}});
