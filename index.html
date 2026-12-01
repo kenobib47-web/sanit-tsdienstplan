@@ -94,6 +94,13 @@ details{min-width:0}
 .srow .sd{font-weight:600;font-size:.88rem;flex:1 1 130px}
 .srow .stime{display:flex;align-items:center;gap:4px}
 .srow input[type=time]{width:100px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--surface)}
+.pbs{display:flex;align-items:center;gap:3px;flex-wrap:wrap;flex-basis:100%}
+.pb{min-width:28px;padding:5px 0;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-size:.82rem;font-weight:600;cursor:pointer}
+.pb[aria-pressed="true"]{background:var(--signal);border-color:var(--signal);color:#fff}
+.prows{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.prow{display:flex;align-items:center;gap:8px}
+.prow b{width:5.5rem;font-size:.88rem}
+.prow input[type=time]{width:110px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
 .btn.sm{padding:4px 10px;font-size:.8rem}
 .chip .x{border:0;background:transparent;color:inherit;cursor:pointer;font-size:1rem;line-height:1;padding:0 0 0 6px}
 /* tables and lists */
@@ -181,12 +188,12 @@ function generatePlan(o){
   const mk=o.mk,groups=o.groups;
   const f0=toMin(o.dayFrom),t0=toMin(o.dayTo);
   const dFrom=isNaN(f0)?480:f0,dTo=(isNaN(t0)||t0<=dFrom)?dFrom+480:t0;
-  const mid=Math.round((dFrom+dTo)/2);
+  const mid=Math.round((dFrom+dTo)/2),len=dTo-dFrom;
   const counts={},last={},remaining={};
   groups.forEach(g=>{counts[g.key]=0;remaining[g.key]=0});
   const first=mk+'-01';
   Object.keys(o.history).forEach(d=>(o.history[d]||[]).forEach(e=>{
-    const pe=entParse(e),k=pe.key;if(counts[k]===undefined)return;counts[k]+=pe.part?0.5:1;
+    const pe=entParse(e),k=pe.key;if(counts[k]===undefined)return;counts[k]+=pe.part?(isNaN(toMin(pe.to)-toMin(pe.from))?0.5:Math.max(0,toMin(pe.to)-toMin(pe.from))/len):1;
     if(d<first&&(!last[k]||d>last[k]))last[k]=d}));
   const p=mk.split('-').map(Number);
   const avail={};
@@ -208,21 +215,42 @@ function generatePlan(o){
       return best};
     const full=pick(cand.filter(g=>free(g,dFrom,dTo)));
     if(full){plan[iso]=[full.key];counts[full.key]+=1;last[full.key]=iso;return}
+    /* Zwei Schichten: Der Wechsel liegt möglichst in der Mitte. Erlauben das die Sperrzeiten nicht,
+       rückt er so wenig wie nötig, damit beide Gruppen möglichst gleich viele Stunden haben. */
     const ent=[];
-    const h1=pick(cand.filter(g=>free(g,dFrom,mid)));
-    if(h1){ent.push(h1.key+'#'+fmtMin(dFrom)+'-'+fmtMin(mid));counts[h1.key]+=0.5;last[h1.key]=iso}
-    const l2=cand.filter(g=>free(g,mid,dTo)),l2b=l2.filter(g=>!h1||g.key!==h1.key);
-    const h2=pick(l2b.length?l2b:l2);
-    if(h2){ent.push(h2.key+'#'+fmtMin(mid)+'-'+fmtMin(dTo));counts[h2.key]+=0.5;last[h2.key]=iso}
+    const bl={},sc={};
+    cand.forEach(g=>{bl[g.key]=blocksOn((o.blocked||{})[g.key],iso);
+      const since=last[g.key]?dayNum(iso)-dayNum(last[g.key]):60;
+      sc[g.key]=counts[g.key]+(since===1?0.75:0)+remaining[g.key]*0.01-Math.min(since,60)*0.0005+rnd()*0.005});
+    const earliestLate=g=>{let m=dFrom;bl[g.key].forEach(x=>{if(x[0]<dTo&&x[1]>m)m=x[1]});return m};
+    const latestEarly=g=>{let m=dTo;bl[g.key].forEach(x=>{if(x[1]>dFrom&&x[0]<m)m=x[0]});return m};
+    let best=null,bs=Infinity;
+    cand.forEach(g1=>cand.forEach(g2=>{
+      if(g1===g2)return;
+      const L=earliestLate(g2),U=latestEarly(g1);if(L>U)return;
+      const t=Math.min(Math.max(mid,L),U);if(t<=dFrom||t>=dTo)return;
+      const imb=Math.abs((t-dFrom)-(dTo-t))/len;
+      const v=sc[g1.key]+sc[g2.key]+imb*0.3;
+      if(v<bs){bs=v;best={g1,g2,t}}}));
+    if(best){
+      ent.push(best.g1.key+'#'+fmtMin(dFrom)+'-'+fmtMin(best.t));counts[best.g1.key]+=(best.t-dFrom)/len;last[best.g1.key]=iso;
+      ent.push(best.g2.key+'#'+fmtMin(best.t)+'-'+fmtMin(dTo));counts[best.g2.key]+=(dTo-best.t)/len;last[best.g2.key]=iso;
+    }else{
+      const h1=pick(cand.filter(g=>free(g,dFrom,mid)));
+      if(h1){ent.push(h1.key+'#'+fmtMin(dFrom)+'-'+fmtMin(mid));counts[h1.key]+=(mid-dFrom)/len;last[h1.key]=iso}
+      const l2=cand.filter(g=>free(g,mid,dTo)),l2b=l2.filter(g=>!h1||g.key!==h1.key);
+      const h2=pick(l2b.length?l2b:l2);
+      if(h2){ent.push(h2.key+'#'+fmtMin(mid)+'-'+fmtMin(dTo));counts[h2.key]+=(dTo-mid)/len;last[h2.key]=iso}
+    }
     plan[iso]=ent;
   });
   return plan;
 }
 
-function tally(plans){
+function tally(plans,len){len=len>0?len:480;
   const t={};
   Object.keys(plans).forEach(mk=>{const days=plans[mk].days||{};
-    Object.keys(days).forEach(d=>days[d].forEach(e=>{const pe=entParse(e),w=pe.part?0.5:1,k=pe.key;
+    Object.keys(days).forEach(d=>days[d].forEach(e=>{const pe=entParse(e),dur=toMin(pe.to)-toMin(pe.from),w=pe.part?(dur>0?dur/len:0.5):1,k=pe.key;
       t[k]=t[k]||{total:0,months:{}};t[k].total+=w;t[k].months[mk]=(t[k].months[mk]||0)+w}))});
   return t;
 }
@@ -235,16 +263,17 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const uid=()=>Math.random().toString(36).slice(2,9);
 const HUES=[160,215,28,280,340,85,190,8];
 
+const defPeriods=()=>[['08:00','08:45'],['08:50','09:35'],['09:50','10:35'],['10:40','11:25'],['11:40','12:25'],['12:30','13:15'],['13:30','14:15'],['14:20','15:05']].map(a=>({from:a[0],to:a[1]}));
 function defMonth(){const n=new Date();return n.getFullYear()+'-'+pad(n.getMonth()+1)}
 function defaults(){const n=new Date();let mk=defMonth();if(n.getDate()>=15)mk=addMonth(mk,1);
-  return{classes:[],dates:{},plans:{},slots:1,blocked:{},off:{},offAll:[],dayFrom:'08:00',dayTo:'16:00',tab:'klassen',month:mk}}
+  return{classes:[],dates:{},plans:{},slots:1,blocked:{},off:{},offAll:[],dayFrom:'08:00',dayTo:'16:00',periods:defPeriods(),tab:'klassen',month:mk}}
 let S=defaults();
 try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&Array.isArray(o.classes))S=Object.assign(defaults(),o)}}catch(e){}
-S.slots=1;S.blocked=S.blocked||{};S.off=S.off||{};S.offAll=S.offAll||[];if(S.offT){Object.keys(S.offT).forEach(k=>{S.off[k]=[...new Set((S.off[k]||[]).concat(S.offT[k]))].sort()});delete S.offT}
+S.slots=1;if(!Array.isArray(S.periods)||S.periods.length!==8)S.periods=defPeriods();S.blocked=S.blocked||{};S.off=S.off||{};S.offAll=S.offAll||[];if(S.offT){Object.keys(S.offT).forEach(k=>{S.off[k]=[...new Set((S.off[k]||[]).concat(S.offT[k]))].sort()});delete S.offT}
 if(S.offAllT){S.offAll=[...new Set(S.offAll.concat(S.offAllT))].sort();delete S.offAllT}
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}},200)}
-const ui={splitDays:{},openBlk:{},confirm:null,sel:null,msg:{},openImp:{},wipe:false,dl:null};
+const ui={openPer:false,splitDays:{},openBlk:{},confirm:null,sel:null,msg:{},openImp:{},wipe:false,dl:null};
 claude_use();
 async function claude_use(){try{ui.dl=await window.claude.use('downloads')}catch(e){ui.dl=null}if(ui.dl)render()}
 
@@ -258,8 +287,10 @@ const isAvail=(cid,iso)=>dowOf(iso)<5&&!(S.offAll||[]).includes(iso)&&!((S.off||
 const offIn=(cid,mk)=>((S.off||{})[cid]||[]).filter(d=>mkOf(d)===mk);
 function availOn(iso){return S.classes.filter(c=>isAvail(c.id,iso)).map(c=>c.id)}
 const isBlk=(key,iso)=>blocksOn(((S.blocked||{})[key]||[]).concat((S.off||{})[key.split('|')[0]]||[],S.offAll||[]),iso).length>0;
+const blkNote=(key,iso)=>{const b=blocksOn(((S.blocked||{})[key]||[]).concat((S.off||{})[key.split('|')[0]]||[],S.offAll||[]),iso);return !b.length?'':b.some(x=>x[0]<=0&&x[1]>=1440)?' (kann nicht)':' (zeitweise gesperrt)'};
 const wholeBlk=(key,iso)=>((S.blocked||{})[key]||[]).includes(iso);
-const fmtN=n=>String(Math.round(n*10)/10).replace('.',',');
+const fmtN=n=>String(Math.round(n*100)/100).replace('.',',');
+const dayLen=()=>{const l=toMin(S.dayTo)-toMin(S.dayFrom);return l>0?l:480};
 const shortT=t=>{const a=String(t).split(':');return (+a[0])+(a[1]==='00'?'':':'+a[1])};
 function tbGet(store,key){return store==='all'?(S.offAll||[]):store==='class'?((S.off||{})[key]||[]):((S.blocked||{})[key]||[])}
 function tbSet(store,key,arr){arr=[...new Set(arr)].sort();
@@ -276,18 +307,27 @@ function miniStore(store,key,mk){
   return h+'</div>';
 }
 /* Liste der Sperrtermine eines Monats mit Uhrzeit je Termin, dazu ein Formular für weitere Zeiten */
+const perOk=q=>toMin(q.from)<toMin(q.to);
+function perSel(a,b){const r=[];S.periods.forEach((q,i)=>{if(perOk(q)&&toMin(q.from)>=a&&toMin(q.to)<=b)r.push(i)});return r}
+function perRange(idx){const ps=idx.map(i=>S.periods[i]).filter(perOk);if(!ps.length)return null;return[Math.min(...ps.map(q=>toMin(q.from))),Math.max(...ps.map(q=>toMin(q.to)))]}
+function perBtns(act,at,sel){
+  return '<span class="pbs"><span class="muted small">Stunde</span>'+S.periods.map((q,i)=>perOk(q)?'<button class="pb" data-act="'+act+'" '+at+' data-i="'+i+'" data-from="'+esc(q.from)+'" data-to="'+esc(q.to)+'" aria-pressed="'+sel.includes(i)+'" title="'+(i+1)+'. Stunde, '+esc(q.from)+'–'+esc(q.to)+'">'+(i+1)+'</button>':'').join('')+'</span>';
+}
 function rowsUi(store,key){
   const mk=S.month,list=tbGet(store,key).filter(x=>mkOf(x)===mk);
   const rows=list.map(x=>{
     const d=x.slice(0,10),tm=x.length>10?x.slice(11).split('-'):null;
     const at='data-store="'+store+'" data-key="'+esc(key)+'" data-val="'+esc(x)+'"';
+    const sel=tm?perSel(toMin(tm[0]),toMin(tm[1])):[];
     return '<div class="srow"><span class="sd">'+esc(longDate(d))+'</span>'+
       (tm?'<span class="stime"><input type="time" class="r-from" value="'+esc(tm[0])+'" data-act="editTime" '+at+' aria-label="von"><span>–</span><input type="time" class="r-to" value="'+esc(tm[1])+'" data-act="editTime" '+at+' aria-label="bis"></span><button class="btn sm" data-act="makeWhole" '+at+'>ganztägig</button>'
-          :'<span class="muted small">ganztägig</span><button class="btn sm" data-act="setTime" '+at+'>Uhrzeit festlegen</button>')+
-      '<button class="btn sm danger" data-act="delTimed" '+at+' aria-label="Sperrtermin entfernen">×</button></div>'}).join('');
+          :'<span class="muted small">ganztägig</span>')+
+      '<button class="btn sm danger" data-act="delTimed" '+at+' aria-label="Sperrtermin entfernen">×</button>'+
+      perBtns('rowPeriod',at,sel)+'</div>'}).join('');
   const days=monthDays(mk).filter(d=>dowOf(d)<5&&!(S.offAll||[]).includes(d));
   const form=days.length?'<div class="row tb" style="margin-top:10px"><select class="tb-date" style="width:auto;flex:1;min-width:130px" aria-label="Tag">'+days.map(d=>'<option value="'+d+'">'+esc(longDate(d))+'</option>').join('')+'</select>'+
     '<input type="time" class="tb-from" value="10:00" style="width:104px" aria-label="von"><span>–</span><input type="time" class="tb-to" value="12:00" style="width:104px" aria-label="bis">'+
+    perBtns('formPeriod','',[])+
     '<button class="btn" data-act="addTimed" data-store="'+store+'" data-key="'+esc(key)+'">Uhrzeit hinzufügen</button></div>':'';
   return (rows?'<div class="srows">'+rows+'</div>':(store==='group'?'':'<p class="muted small">Noch keine Sperrtermine in diesem Monat.</p>'))+form;
 }
@@ -369,7 +409,10 @@ function monthBar(){
 }
 function viewTermine(){
   if(!S.classes.length)return '<section class="panel empty"><h2>Noch keine Klassen</h2><p class="muted">Lege zuerst im ersten Schritt Klassen und Gruppen an.</p><button class="btn primary" data-act="tab" data-v="klassen">Zu Klassen & Gruppen</button></section>';
-  let h='<section class="panel">'+monthBar()+'<p class="muted small">Alle Klassen können standardmäßig an jedem Werktag (Mo–Fr). Trage nur ein, wann eine Klasse nicht kann (rot). Sperrtermine lassen sich auch aus Text, CSV oder einer Kalenderdatei (.ics) einlesen. Zu jedem Sperrtermin kannst du eine Uhrzeit festlegen. Das geht für alle Klassen, für jede Klasse und für einzelne Gruppen (weiter unten bei der Klasse).</p></section>';
+  let h='<section class="panel">'+monthBar()+'<p class="muted small">Alle Klassen können standardmäßig an jedem Werktag (Mo–Fr). Trage nur ein, wann eine Klasse nicht kann (rot). Sperrtermine lassen sich auch aus Text, CSV oder einer Kalenderdatei (.ics) einlesen. Zu jedem Sperrtermin kannst du eine Uhrzeit oder Unterrichtsstunden (1–8) festlegen. Das geht für alle Klassen, für jede Klasse und für einzelne Gruppen (weiter unten bei der Klasse).</p></section>';
+  h+='<section class="panel"><details data-per'+(ui.openPer?' open':'')+'><summary>Unterrichtsstunden einstellen</summary><div class="prows"><p class="muted small">Lege Beginn und Ende der Stunden 1–8 fest. Bei den Sperrterminen tippst du dann nur die Stunden an, statt Uhrzeiten einzugeben.</p>'+
+    S.periods.map((q,i)=>'<div class="prow"><b>'+(i+1)+'. Stunde</b><input type="time" data-act="editPeriod" data-i="'+i+'" data-end="from" value="'+esc(q.from)+'" aria-label="Beginn der '+(i+1)+'. Stunde"><span>–</span><input type="time" data-act="editPeriod" data-i="'+i+'" data-end="to" value="'+esc(q.to)+'" aria-label="Ende der '+(i+1)+'. Stunde"></div>').join('')+
+    '<div class="row"><button class="btn" data-act="resetPeriods">Standardzeiten</button></div></div></details></section>';
   h+='<section class="panel"><h3>Kein Dienst für alle Klassen</h3><p class="muted small">Ferien, Feiertage, Studientage: Diese Tage fallen für alle Klassen aus.</p>'+miniStore('all','',S.month)+rowsUi('all','')+'</section>';
   S.classes.forEach(c=>{
     const n=offIn(c.id,S.month).length;
@@ -397,7 +440,7 @@ function viewPlan(){
    '<div class="row"><label class="f" style="flex-direction:row;align-items:center;gap:8px">Dienstzeit<input type="time" id="dayFrom" value="'+esc(S.dayFrom)+'" style="width:104px"><span>–</span><input type="time" id="dayTo" value="'+esc(S.dayTo)+'" style="width:104px"></label>'+
    '<button class="btn primary" data-act="generate"'+(availDays.length?'':' disabled')+'>'+(plan?'Neu verteilen':'Plan erstellen')+'</button>'+
    (plan?'<button class="btn" data-act="reshuffle">Andere Variante</button><button class="btn danger" data-act="deletePlan">Plan löschen</button>':'')+'</div>'+
-   '<p class="muted small">Ist an einem Tag keine Gruppe ganztägig frei, wird die Dienstzeit um '+fmtMin(Math.round((toMin(S.dayFrom)+toMin(S.dayTo))/2))+' Uhr in zwei Schichten geteilt.</p>'+
+   '<p class="muted small">Ist an einem Tag keine Gruppe ganztägig frei, wird die Dienstzeit in zwei Schichten geteilt. Der Wechsel liegt in der Mitte ('+fmtMin(Math.round((toMin(S.dayFrom)+toMin(S.dayTo))/2))+' Uhr). Passt das wegen der Sperrzeiten nicht, rückt er so wenig wie nötig, damit beide Gruppen möglichst gleich viele Stunden haben.</p>'+
    (availDays.length?'':'<p class="note">In diesem Monat gibt es keine Diensttage, weil alle Tage gesperrt sind.</p>')+
    (plan?'<p class="muted small">„Neu verteilen“ ersetzt auch Änderungen von Hand. Frühere Monate zählen mit, damit jede Gruppe gleich oft drankommt.</p>':'')+
    '</section>';
@@ -438,25 +481,31 @@ function dayEditor(iso,gs,gm,days){
   const dF=toMin(S.dayFrom),dT=toMin(S.dayTo),mid=Math.round((dF+dT)/2);
   const halves=[[dF,mid],[mid,dT]];
   const avG=gs.filter(g=>av.includes(g.classId)),other=gs.filter(g=>!av.includes(g.classId));
-  const opt=(g,sel)=>'<option value="'+esc(g.key)+'"'+(sel?' selected':'')+'>'+esc(clsName(g.classId)+' · '+g.name+(isBlk(g.key,iso)?' (kann nicht)':''))+'</option>';
+  const opt=(g,sel)=>'<option value="'+esc(g.key)+'"'+(sel?' selected':'')+'>'+esc(clsName(g.classId)+' · '+g.name+blkNote(g.key,iso))+'</option>';
   const selHtml=(label,attrs,k)=>'<label class="f">'+label+'<select data-act="setSlot" data-date="'+iso+'" '+attrs+'><option value="">– kein Dienst –</option>'+
     '<optgroup label="Klasse kann an diesem Tag">'+avG.map(g=>opt(g,k===g.key)).join('')+'</optgroup>'+
     (other.length?'<optgroup label="Klasse kann an diesem Tag nicht">'+other.map(g=>opt(g,k===g.key)).join('')+'</optgroup>':'')+'</select></label>';
   let sels='';
-  if(split){halves.forEach((h,i)=>{
-    const e=cur.find(x=>{const p=entParse(x);return p.part&&toMin(p.from)<h[1]&&toMin(p.to)>h[0]});
-    sels+=selHtml('Schicht '+(i+1)+' · '+fmtMin(h[0])+'–'+fmtMin(h[1])+' Uhr','data-half="'+i+'" data-from="'+fmtMin(h[0])+'" data-to="'+fmtMin(h[1])+'"',e?entParse(e).key:'')});
+  if(split){
+    const parts=cur.map(entParse).filter(q=>q.part).sort((a,b)=>toMin(a.from)-toMin(b.from));
+    let segs=halves;
+    if(parts.length>=2)segs=parts.slice(0,2).map(q=>[toMin(q.from),toMin(q.to)]);
+    else if(parts.length===1){const a=toMin(parts[0].from),b=toMin(parts[0].to);segs=a>dF?[[dF,a],[a,b]]:[[a,b],[b,dT]]}
+    segs.forEach((h,i)=>{
+      const e=cur.find(x=>{const q=entParse(x);return q.part&&toMin(q.from)<h[1]&&toMin(q.to)>h[0]});
+      sels+=selHtml('Schicht '+(i+1)+' · '+fmtMin(h[0])+'–'+fmtMin(h[1])+' Uhr ('+fmtN((h[1]-h[0])/60)+' h)','data-half="'+i+'" data-from="'+fmtMin(h[0])+'" data-to="'+fmtMin(h[1])+'"',e?entParse(e).key:'')});
+    if(parts.length===2&&parts[0].to===parts[1].from)sels+='<label class="f">Schichtwechsel um<input type="time" data-act="editSplit" data-date="'+iso+'" value="'+esc(parts[1].from)+'" style="width:120px"></label>';
   }else sels=selHtml('Dienst (ganzer Tag)','data-i="0"',cur[0]?entParse(cur[0]).key:'');
   return '<section class="panel"><h2>'+esc(longDate(iso))+'</h2>'+
     '<p class="muted small">'+(av.length?'Können: '+esc(av.map(clsName).join(', ')):'An diesem Tag ist kein Dienst nötig (Wochenende oder alle Klassen gesperrt).')+'</p>'+sels+
     '<div class="row"><button class="btn" data-act="'+(split?'joinDay':'splitDay')+'" data-date="'+iso+'">'+(split?'Wieder ganzen Tag einteilen':'Dienst in zwei Schichten teilen')+'</button></div></section>';
 }
 function statsPanel(gs,gm,mk){
-  const t=tally(S.plans);const max=Math.max(1,...gs.map(g=>(t[g.key]||{total:0}).total));
+  const t=tally(S.plans,dayLen());const max=Math.max(1,...gs.map(g=>(t[g.key]||{total:0}).total));
   const rows=gs.map(g=>{const x=t[g.key]||{total:0,months:{}};return{g,m:x.months[mk]||0,tot:x.total}});
   const plan=S.plans[mk];
-  return '<section class="panel"><h2>Fairness</h2><p class="muted small">Dienste pro Gruppe in diesem Monat und über alle gespeicherten Monate.</p><div class="tw"><table><thead><tr><th>Gruppe</th><th class="num">Monat</th><th class="num">Gesamt</th><th></th></tr></thead><tbody>'+
-   rows.map(r=>'<tr><td>'+chip(r.g.key,gm,true)+'</td><td class="num">'+fmtN(r.m)+'</td><td class="num'+(plan&&r.tot===0?' zero':'')+'">'+fmtN(r.tot)+'</td><td><div class="bar"><i style="width:'+Math.round(r.tot/max*100)+'%"></i></div></td></tr>').join('')+
+  return '<section class="panel"><h2>Fairness</h2><p class="muted small">Dienste pro Gruppe in diesem Monat und über alle gespeicherten Monate. Ein halber Tag zählt als 0,5, eine Schicht zählt nach ihrer Länge.</p><div class="tw"><table><thead><tr><th>Gruppe</th><th class="num">Monat</th><th class="num">Gesamt</th><th class="num">Stunden</th><th></th></tr></thead><tbody>'+
+   rows.map(r=>'<tr><td>'+chip(r.g.key,gm,true)+'</td><td class="num">'+fmtN(r.m)+'</td><td class="num'+(plan&&r.tot===0?' zero':'')+'">'+fmtN(r.tot)+'</td><td class="num">'+fmtN(r.tot*dayLen()/60)+' h</td><td><div class="bar"><i style="width:'+Math.round(r.tot/max*100)+'%"></i></div></td></tr>').join('')+
    '</tbody></table></div></section>';
 }
 
@@ -483,6 +532,15 @@ const actions={
     if(l.includes(d))l=l.filter(x=>x!==d);else l=l.filter(x=>x.slice(0,10)!==d).concat([d]);
     tbSet(st,k,l);if(st==='group')ui.openBlk[k]=true;render()},
   setTime(el){const st=el.dataset.store,k=el.dataset.key,v=el.dataset.val;tbSet(st,k,tbGet(st,k).filter(x=>x!==v).concat([v.slice(0,10)+'@10:00-12:00']));if(st==='group')ui.openBlk[k]=true;render()},
+  rowPeriod(el){const st=el.dataset.store,k=el.dataset.key,v=el.dataset.val,i=+el.dataset.i,d=v.slice(0,10);
+    let sel=[];if(v.length>10){const t=v.slice(11).split('-');sel=perSel(toMin(t[0]),toMin(t[1]))}
+    sel=sel.includes(i)?(i===Math.min(...sel)?sel.filter(x=>x!==i):sel.filter(x=>x<i)):sel.concat([i]);
+    const r=perRange(sel),nv=r?d+'@'+fmtMin(r[0])+'-'+fmtMin(r[1]):d;
+    tbSet(st,k,tbGet(st,k).filter(x=>x!==v).concat([nv]));if(st==='group')ui.openBlk[k]=true;render()},
+  formPeriod(el){const box=el.closest('.tb');el.setAttribute('aria-pressed',el.getAttribute('aria-pressed')==='true'?'false':'true');
+    const idx=[...box.querySelectorAll('.pb[aria-pressed="true"]')].map(b=>+b.dataset.i),r=perRange(idx);
+    if(r){$('.tb-from',box).value=fmtMin(r[0]);$('.tb-to',box).value=fmtMin(r[1])}},
+  resetPeriods(){S.periods=defPeriods();ui.openPer=true;save();render()},
   makeWhole(el){const st=el.dataset.store,k=el.dataset.key,v=el.dataset.val;tbSet(st,k,tbGet(st,k).filter(x=>x!==v).concat([v.slice(0,10)]));if(st==='group')ui.openBlk[k]=true;render()},
   addTimed(el){const box=el.closest('.tb');const d=$('.tb-date',box).value,a=$('.tb-from',box).value,b=$('.tb-to',box).value;
     if(!d||!(toMin(a)<toMin(b))){toast('Bitte eine gültige Zeit eintragen: von vor bis.');return}
@@ -562,10 +620,22 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.id==='dayFrom'||el.id==='dayTo'){const v=el.value,f=el.id==='dayFrom'?v:S.dayFrom,t=el.id==='dayTo'?v:S.dayTo;
     if(toMin(f)<toMin(t)){S.dayFrom=f;S.dayTo=t;save()}else toast('Das Ende muss nach dem Beginn liegen.');render();return}
+  if(el.dataset.act==='editPeriod'){
+    const i=+el.dataset.i,e=el.dataset.end,val=el.value;ui.openPer=true;
+    if(/^\d{2}:\d{2}$/.test(val)){const t=Object.assign({},S.periods[i]);t[e]=val;
+      if(toMin(t.from)<toMin(t.to)){S.periods[i]=t;save()}else toast('Das Ende muss nach dem Beginn liegen.')}
+    render();return}
   if(el.dataset.act==='editTime'){
     const row=el.closest('.srow'),a=$('.r-from',row).value,b=$('.r-to',row).value,st=el.dataset.store,k=el.dataset.key,v=el.dataset.val;
     if(!(toMin(a)<toMin(b))){toast('Das Ende muss nach dem Beginn liegen.');render();return}
     tbSet(st,k,tbGet(st,k).filter(x=>x!==v).concat([v.slice(0,10)+'@'+a+'-'+b]));if(st==='group')ui.openBlk[k]=true;render();return}
+  if(el.dataset.act==='editSplit'){
+    const d=el.dataset.date,t=toMin(el.value),pl=S.plans[mkOf(d)];
+    const parts=pl&&pl.days[d]?pl.days[d].map(entParse).filter(q=>q.part).sort((a,b)=>toMin(a.from)-toMin(b.from)):[];
+    if(parts.length===2&&t>toMin(parts[0].from)&&t<toMin(parts[1].to)){
+      pl.days[d]=[parts[0].key+'#'+parts[0].from+'-'+fmtMin(t),parts[1].key+'#'+fmtMin(t)+'-'+parts[1].to];save()}
+    else toast('Der Wechsel muss zwischen Beginn und Ende der Schichten liegen.');
+    render();return}
   if(el.dataset.act==='setSlot'){
     const d=el.dataset.date,m=mkOf(d);
     const pl=S.plans[m]||(S.plans[m]={seed:0,days:{}});
@@ -583,7 +653,7 @@ document.addEventListener('change',e=>{
   if(el.hasAttribute&&el.hasAttribute('data-restore')){const f=el.files&&el.files[0];if(!f)return;
     const r=new FileReader();r.onload=()=>{try{const o=JSON.parse(String(r.result));if(!o||!Array.isArray(o.classes))throw 0;S=Object.assign(defaults(),o);save();render();toast('Sicherung geladen.')}catch(x){toast('Die Datei ist keine gültige Sicherung.')}};r.readAsText(f)}
 });
-document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.imp)ui.openImp[d.dataset.imp]=d.open;if(d.dataset&&d.dataset.blk)ui.openBlk[d.dataset.blk]=d.open},true);
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.imp)ui.openImp[d.dataset.imp]=d.open;if(d.dataset&&d.dataset.blk)ui.openBlk[d.dataset.blk]=d.open;if(d.dataset&&d.dataset.per!==undefined)ui.openPer=d.open},true);
 render();
 </script>
 </body>
